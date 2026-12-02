@@ -5,30 +5,52 @@ import IncidentDetailPanel from './components/IncidentDetailPanel';
 import CitizenView from './components/CitizenView';
 import PatrolView from './components/PatrolView';
 import AdminIntelligenceView from './components/AdminIntelligenceView';
-import {fetchIncidents, fetchUnits, executeInc024Simulation} from './api';
+import {fetchIncidents, fetchUnits} from './api';
 import type {IncidentSummary, PatrolUnit, RouteResponse} from './types';
 import {
     ShieldIcon,
     RadioIcon,
     SmartphoneIcon,
     CarIcon,
-    SettingsIcon,
-    ZapIcon,
-    CheckCircleIcon,
-    XIcon
+    SettingsIcon
 } from './components/Icons';
 import './App.css';
 
 type ActiveRole = 'CENTRAL' | 'CITIZEN' | 'PATROL' | 'ADMIN';
 
+const ROLE_QUERY_MAP: Record<string, ActiveRole> = {
+    central: 'CENTRAL',
+    ciudadano: 'CITIZEN',
+    patrulla: 'PATROL',
+    gestion: 'ADMIN'
+};
+
+const ROLE_TO_QUERY: Record<ActiveRole, string> = {
+    CENTRAL: 'central',
+    CITIZEN: 'ciudadano',
+    PATROL: 'patrulla',
+    ADMIN: 'gestion'
+};
+
+function getInitialRole(): ActiveRole {
+    const params = new URLSearchParams(window.location.search);
+    const param = params.get('vista')?.toLowerCase() ?? '';
+    return ROLE_QUERY_MAP[param] ?? 'CENTRAL';
+}
+
 export default function App() {
-    const [activeRole, setActiveRole] = useState<ActiveRole>('CENTRAL');
+    const [activeRole, setActiveRole] = useState<ActiveRole>(getInitialRole);
     const [incidents, setIncidents] = useState<IncidentSummary[]>([]);
     const [units, setUnits] = useState<PatrolUnit[]>([]);
     const [selectedId, setSelectedId] = useState<string | null>(null);
     const [activeRoute, setActiveRoute] = useState<RouteResponse | null>(null);
-    const [quickSimMsg, setQuickSimMsg] = useState<string | null>(null);
-    const [quickSimulating, setQuickSimulating] = useState(false);
+
+    const handleRoleChange = (role: ActiveRole) => {
+        setActiveRole(role);
+        const url = new URL(window.location.href);
+        url.searchParams.set('vista', ROLE_TO_QUERY[role]);
+        window.history.replaceState({}, '', url.toString());
+    };
 
     const loadData = useCallback(() => {
         fetchIncidents().then(setIncidents).catch(console.error);
@@ -37,108 +59,60 @@ export default function App() {
 
     useEffect(() => {
         loadData();
-        const interval = setInterval(loadData, 8000); // Sincronización reactiva periódica cada 8s
+        const interval = setInterval(loadData, 5000);
         return () => clearInterval(interval);
     }, [loadData]);
 
-    // Ejecutar simulación rápida de emergencia desde la barra de control
-    const handleQuickSimulation = async () => {
-        setQuickSimulating(true);
-        setQuickSimMsg('Iniciando protocolo de emergencia: ingesta de reportes y despacho automático...');
-        try {
-            const res = await executeInc024Simulation((msg) => {
-                setQuickSimMsg(msg);
-            });
-            setQuickSimMsg('Protocolo ejecutado con éxito: Caso consolidado y unidad despachada.');
-            loadData();
-            setSelectedId(res.incidentId);
-            setActiveRole('CENTRAL');
-            setTimeout(() => setQuickSimMsg(null), 6000);
-        } catch (err: any) {
-            setQuickSimMsg('Error en el protocolo: ' + err.message);
-            setTimeout(() => setQuickSimMsg(null), 5000);
-        } finally {
-            setQuickSimulating(false);
-        }
-    };
-
     return (
         <div className="app-wrapper">
-            {/* BARRA SUPERIOR DE CONTROL MUNICIPAL */}
-            <div className="simulation-banner">
-                <div className="banner-status-group">
-                    <span className="live-status-dot"></span>
-                    <span className="banner-text">
-                        RED DE OPERACIONES TÁCTICAS — MUNICIPALIDAD PROVINCIAL DE CHICLAYO
-                    </span>
-                </div>
-                <button
-                    className="btn-banner-sim"
-                    onClick={handleQuickSimulation}
-                    disabled={quickSimulating}
-                >
-                    <ZapIcon size={14} />
-                    <span>{quickSimulating ? 'Desplegando Protocolo...' : 'Simular Alerta Crítica (Código Rojo)'}</span>
-                </button>
-            </div>
-
-            {quickSimMsg && (
-                <div className="quick-sim-alert">
-                    <CheckCircleIcon size={16} />
-                    <span>{quickSimMsg}</span>
-                    <button className="alert-close" onClick={() => setQuickSimMsg(null)}>
-                        <XIcon size={14} />
-                    </button>
-                </div>
-            )}
-
             <header className="topbar">
                 <div className="brand">
                     <div className="brand-logo-icon">
-                        <ShieldIcon size={24} />
+                        <ShieldIcon size={18} />
                     </div>
                     <div className="brand-text-group">
                         <div className="brand-title-row">
-                            <h1>CENTINELA 360</h1>
-                            <span className="brand-badge-pill">CECOM CHICLAYO</span>
+                            <h1>Centinela 360</h1>
+                            <span className="brand-location">Chiclayo</span>
                         </div>
-                        <span className="brand-badge">Sistema Integrado de Seguridad Ciudadana & Despacho Georreferenciado</span>
                     </div>
+                    <span className="sim-pill" title="Datos de entorno académico de validación">
+                        Simulación
+                    </span>
                 </div>
 
-                <nav className="nav-tabs">
+                <nav className="nav-tabs" aria-label="Vistas del sistema">
                     <button
                         className={`tab-btn ${activeRole === 'CENTRAL' ? 'active' : ''}`}
-                        onClick={() => setActiveRole('CENTRAL')}
+                        onClick={() => handleRoleChange('CENTRAL')}
                     >
-                        <RadioIcon size={16} />
-                        <span>Central CECOM</span>
+                        <RadioIcon size={15} />
+                        <span>Central</span>
                     </button>
                     <button
                         className={`tab-btn ${activeRole === 'CITIZEN' ? 'active' : ''}`}
-                        onClick={() => setActiveRole('CITIZEN')}
+                        onClick={() => handleRoleChange('CITIZEN')}
                     >
-                        <SmartphoneIcon size={16} />
-                        <span>Portal Ciudadano</span>
+                        <SmartphoneIcon size={15} />
+                        <span>Ciudadano</span>
                     </button>
                     <button
                         className={`tab-btn ${activeRole === 'PATROL' ? 'active' : ''}`}
-                        onClick={() => setActiveRole('PATROL')}
+                        onClick={() => handleRoleChange('PATROL')}
                     >
-                        <CarIcon size={16} />
-                        <span>Consola Patrullero</span>
+                        <CarIcon size={15} />
+                        <span>Patrulla</span>
                     </button>
                     <button
                         className={`tab-btn ${activeRole === 'ADMIN' ? 'active' : ''}`}
-                        onClick={() => setActiveRole('ADMIN')}
+                        onClick={() => handleRoleChange('ADMIN')}
                     >
-                        <SettingsIcon size={16} />
-                        <span>Inteligencia & Gestión</span>
+                        <SettingsIcon size={15} />
+                        <span>Gestión</span>
                     </button>
                 </nav>
             </header>
 
-            {/* VISTA 1: CENTRAL CECOM (OPERADOR) */}
             {activeRole === 'CENTRAL' && (
                 <div className="central-columns">
                     <IncidentList
@@ -153,6 +127,7 @@ export default function App() {
                             selectedId={selectedId}
                             activeRoute={activeRoute}
                             onSelectIncident={setSelectedId}
+                            onClearRoute={() => setActiveRoute(null)}
                         />
                     </div>
                     <IncidentDetailPanel
@@ -162,23 +137,18 @@ export default function App() {
                 </div>
             )}
 
-            {/* VISTA 2: CIUDADANO (REPORTE RÁPIDO & SOS) */}
-            {activeRole === 'CITIZEN' && (
-                <CitizenView />
-            )}
+            {activeRole === 'CITIZEN' && <CitizenView />}
 
-            {/* VISTA 3: PATRULLERO (GPS, MAPA TÁCTICO Y HUD DE MISIÓN TIPO GTA) */}
-            {activeRole === 'PATROL' && (
-                <PatrolView />
-            )}
+            {activeRole === 'PATROL' && <PatrolView />}
 
-            {/* VISTA 4: ADMIN & INTELIGENCIA (ZONIFICACIÓN, RUTAS A*, FLOTA Y COMUNICACIONES) */}
             {activeRole === 'ADMIN' && (
                 <AdminIntelligenceView
+                    incidents={incidents}
+                    units={units}
                     onRouteCalculated={(route) => {
                         setActiveRoute(route);
                         if (route) {
-                            setActiveRole('CENTRAL');
+                            handleRoleChange('CENTRAL');
                         }
                     }}
                     onDataUpdated={loadData}

@@ -1,0 +1,19 @@
+spring:
+    datasource:
+        url: jdbc:postgresql://postgres:5432/centinela360
+        username: ${POSTGRES_USER:centinela}
+        password: ${POSTGRES_PASSWORD:centinela_dev}
+    r2dbc:
+        url: r2dbc:postgresql://postgres:5432/centinela360
+        username: ${POSTGRES_USER:centinela}
+        password: ${POSTGRES_PASSWORD:centinela_dev}
+        pool:
+            enabled: true
+            initial-size: 2
+            max-size: 6
+    flyway:
+        url: jdbc:postgresql://postgres:5432/centinela360
+        user: ${POSTGRES_USER:centinela}
+        password: ${POSTGRES_PASSWORD:centinela_dev}
+    kafka:
+        bootstrap-servers: kafka:9092

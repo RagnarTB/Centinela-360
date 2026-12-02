@@ -30,15 +30,7 @@ export default function IncidentDetailPanel({incidentId, onIncidentUpdated}: Pro
     const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
     const loadData = useCallback(() => {
-        if (!incidentId) {
-            setDetail(null);
-            setRecommendation(null);
-            setActiveDispatch(null);
-            return;
-        }
-        setLoading(true);
-        setErrorMsg(null);
-
+        if (!incidentId) return;
         Promise.all([
             fetchIncidentById(incidentId),
             fetchDispatchForIncident(incidentId)
@@ -46,8 +38,8 @@ export default function IncidentDetailPanel({incidentId, onIncidentUpdated}: Pro
             .then(([incidentData, dispatchData]) => {
                 setDetail(incidentData);
                 setActiveDispatch(dispatchData);
+                setErrorMsg(null);
 
-                // Si está pendiente de asignación, obtener sugerencia de unidad
                 if (incidentData.status === 'ABIERTO' || incidentData.status === 'CONFIRMADO') {
                     fetchUnitRecommendation(incidentId)
                         .then(setRecommendation)
@@ -56,13 +48,19 @@ export default function IncidentDetailPanel({incidentId, onIncidentUpdated}: Pro
                     setRecommendation(null);
                 }
             })
-            .catch((err) => setErrorMsg(err.message))
+            .catch((err: unknown) => setErrorMsg(err instanceof Error ? err.message : String(err)))
             .finally(() => setLoading(false));
     }, [incidentId]);
 
     useEffect(() => {
-        loadData();
-    }, [loadData]);
+        if (!incidentId) return;
+        const timer = setTimeout(loadData, 0);
+        const interval = setInterval(loadData, 5000);
+        return () => {
+            clearTimeout(timer);
+            clearInterval(interval);
+        };
+    }, [incidentId, loadData]);
 
     const handleReview = async (action: 'CONFIRMAR' | 'DESCARTAR') => {
         if (!incidentId) return;
@@ -73,8 +71,8 @@ export default function IncidentDetailPanel({incidentId, onIncidentUpdated}: Pro
             setDetail(updated);
             if (onIncidentUpdated) onIncidentUpdated();
             loadData();
-        } catch (err: any) {
-            setErrorMsg(err.message);
+        } catch (err: unknown) {
+            setErrorMsg(err instanceof Error ? err.message : String(err));
         } finally {
             setActionLoading(false);
         }
@@ -88,8 +86,8 @@ export default function IncidentDetailPanel({incidentId, onIncidentUpdated}: Pro
             await createDispatch(incidentId, unitId);
             if (onIncidentUpdated) onIncidentUpdated();
             loadData();
-        } catch (err: any) {
-            setErrorMsg(err.message);
+        } catch (err: unknown) {
+            setErrorMsg(err instanceof Error ? err.message : String(err));
         } finally {
             setActionLoading(false);
         }
@@ -97,31 +95,44 @@ export default function IncidentDetailPanel({incidentId, onIncidentUpdated}: Pro
 
     if (!incidentId) {
         return (
-            <div className="detail-panel">
-                <p className="empty">Seleccione un incidente en el radar o en la lista operativa para gestionar su despacho</p>
-            </div>
+            <aside className="detail-panel detail-empty">
+                <p className="empty-state">Selecciona un incidente en la lista o el mapa para revisar y despachar.</p>
+            </aside>
         );
     }
 
     if (loading && !detail) {
-        return <div className="detail-panel"><p>Consultando bitácora de suceso...</p></div>;
+        return (
+            <aside className="detail-panel detail-empty">
+                <p className="empty-state">Cargando detalle...</p>
+            </aside>
+        );
     }
 
     if (!detail) {
-        return <div className="detail-panel"><p className="empty">{errorMsg || 'No se pudo cargar el incidente'}</p></div>;
+        return (
+            <aside className="detail-panel detail-empty">
+                <p className="empty-state">{errorMsg || 'Incidente no disponible.'}</p>
+            </aside>
+        );
     }
 
+    const trustValue = detail.trustScore ?? 0;
+
     return (
-        <div className="detail-panel">
+        <aside className="detail-panel">
             <div className="detail-header">
-                <h2>{detail.category}</h2>
-                <span className={`status-pill status-${detail.status.toLowerCase()}`}>
+                <div>
+                    <span className="detail-eyebrow">Incidente #{detail.id.slice(0, 8)}</span>
+                    <h2>{detail.category.replace(/_/g, ' ')}</h2>
+                </div>
+                <span className={`status-badge status-${detail.status.toLowerCase()}`}>
                     {detail.status}
                 </span>
             </div>
 
             {errorMsg && (
-                <div className="alert-box error">
+                <div className="inline-alert error">
                     <AlertTriangleIcon size={14} />
                     <span>{errorMsg}</span>
                 </div>
@@ -129,110 +140,125 @@ export default function IncidentDetailPanel({incidentId, onIncidentUpdated}: Pro
 
             <div className="detail-metrics">
                 <div className="metric-box">
-                    <span className="metric-label">Confiabilidad (TrustScore)</span>
-                    <span className="metric-value trust-score">
-                        {detail.trustScore != null ? `${detail.trustScore}%` : 'N/D'}
-                    </span>
+                    <span className="metric-label">TrustScore</span>
+                    <span className="metric-value">{detail.trustScore != null ? `${detail.trustScore}%` : '—'}</span>
+                    <div className="mini-progress">
+                        <div className="mini-progress-fill" style={{width: `${Math.min(100, trustValue)}%`}} />
+                    </div>
                 </div>
                 <div className="metric-box">
-                    <span className="metric-label">Reportes Consolidados</span>
+                    <span className="metric-label">Reportes</span>
                     <span className="metric-value">{detail.relatedReports.length}</span>
+                    <span className="metric-sub">consolidados</span>
                 </div>
             </div>
 
             <div className="detail-meta">
-                <p><strong>Ubicación:</strong> {detail.latitude.toFixed(5)}, {detail.longitude.toFixed(5)} (Chiclayo)</p>
-                <p><strong>Hora de Ingreso:</strong> {new Date(detail.createdAt).toLocaleTimeString()} ({new Date(detail.createdAt).toLocaleDateString()})</p>
+                <div className="meta-row">
+                    <span>Coordenadas</span>
+                    <code>{detail.latitude.toFixed(5)}, {detail.longitude.toFixed(5)}</code>
+                </div>
+                <div className="meta-row">
+                    <span>Registro</span>
+                    <span>{new Date(detail.createdAt).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'})} · {new Date(detail.createdAt).toLocaleDateString()}</span>
+                </div>
             </div>
 
-            {/* VALIDACIÓN OPERATIVA DE CECOM */}
             {detail.status === 'ABIERTO' && (
-                <div className="section-review">
-                    <h4>Validación Operativa (CECOM Chiclayo)</h4>
+                <div className="detail-section">
+                    <h4>Validación</h4>
                     <div className="button-group">
                         <button
+                            type="button"
                             className="btn btn-confirm"
                             disabled={actionLoading}
                             onClick={() => handleReview('CONFIRMAR')}
                         >
-                            <CheckIcon size={15} />
-                            <span>Confirmar Hecho</span>
+                            <CheckIcon size={14} />
+                            <span>Confirmar</span>
                         </button>
                         <button
+                            type="button"
                             className="btn btn-discard"
                             disabled={actionLoading}
                             onClick={() => handleReview('DESCARTAR')}
                         >
-                            <XIcon size={15} />
-                            <span>Descartar Falsa Alarma</span>
+                            <XIcon size={14} />
+                            <span>Descartar</span>
                         </button>
                     </div>
                 </div>
             )}
 
-            {/* RECOMENDACIÓN DE DESPACHO */}
             {(detail.status === 'ABIERTO' || detail.status === 'CONFIRMADO') && (
-                <div className="section-dispatch">
-                    <h4>Despacho Recomendado por Proximidad</h4>
+                <div className="detail-section">
+                    <h4>Unidad recomendada</h4>
                     {recommendation ? (
                         <div className="recommendation-card">
                             <div className="rec-header">
-                                <span className="rec-code" style={{display: 'flex', alignItems: 'center', gap: '5px'}}>
+                                <span className="rec-code">
                                     <CarIcon size={14} />
-                                    Unidad {recommendation.code}
+                                    {recommendation.code}
                                 </span>
-                                <span className="rec-eta" style={{display: 'flex', alignItems: 'center', gap: '4px'}}>
+                                <span className="rec-eta">
                                     <ClockIcon size={13} />
-                                    {recommendation.estimatedArrivalMinutes} min ETA
+                                    {recommendation.estimatedArrivalMinutes} min
                                 </span>
                             </div>
-                            <p className="rec-dist">Distancia: {(recommendation.distanceMeters / 1000).toFixed(2)} km ({Math.round(recommendation.distanceMeters)} m)</p>
-                            <p className="rec-rationale">{recommendation.rationale}</p>
+                            <p className="rec-dist">
+                                {(recommendation.distanceMeters / 1000).toFixed(2)} km ({Math.round(recommendation.distanceMeters)} m)
+                            </p>
                             <button
+                                type="button"
                                 className="btn btn-assign"
                                 disabled={actionLoading}
                                 onClick={() => handleDispatch(recommendation.unitId)}
                             >
-                                <RouteIcon size={15} />
-                                <span>Asignar y Despachar Unidad</span>
+                                <RouteIcon size={14} />
+                                <span>Despachar {recommendation.code}</span>
                             </button>
                         </div>
                     ) : (
-                        <p className="no-units">Todas las unidades del cuadrante se encuentran en intervención.</p>
+                        <p className="empty-inline">Sin unidades disponibles con GPS activo.</p>
                     )}
                 </div>
             )}
 
-            {/* SEGUIMIENTO DE DESPACHO ACTIVO */}
             {activeDispatch && (
-                <div className="section-active-dispatch">
-                    <h4>Unidad en Misión de Intervención</h4>
+                <div className="detail-section">
+                    <h4>Despacho asignado</h4>
                     <div className="dispatch-badge">
-                        <span style={{display: 'flex', alignItems: 'center', gap: '5px'}}>
+                        <span className="dispatch-unit">
                             <CarIcon size={14} />
-                            Unidad: <strong>{activeDispatch.unitCode}</strong>
+                            <strong>{activeDispatch.unitCode}</strong>
                         </span>
-                        <span>Estado: <strong className={`dispatch-${activeDispatch.status.toLowerCase()}`}>{activeDispatch.status}</strong></span>
+                        <span className={`status-badge status-${activeDispatch.status.toLowerCase()}`}>
+                            {activeDispatch.status}
+                        </span>
                     </div>
                 </div>
             )}
 
-            <h3>Reportes vecinales asociados ({detail.relatedReports.length})</h3>
-            {detail.relatedReports.length === 0 ? (
-                <p className="empty">Sin avisos complementarios registrados.</p>
-            ) : (
-                <ul className="reports-list">
-                    {detail.relatedReports.map((r) => (
-                        <li key={r.id} className="report-item">
-                            <div className="report-header">
-                                <span className="channel-tag">{r.channel}</span>
-                                <span className="report-time">{new Date(r.createdAt).toLocaleTimeString()}</span>
-                            </div>
-                            <p className="report-desc">{r.description || 'Aviso ciudadano sin observaciones añadidas'}</p>
-                        </li>
-                    ))}
-                </ul>
-            )}
-        </div>
+            <div className="detail-section">
+                <h4>Reportes asociados ({detail.relatedReports.length})</h4>
+                {detail.relatedReports.length === 0 ? (
+                    <p className="empty-inline">Sin reportes asociados.</p>
+                ) : (
+                    <ul className="reports-list">
+                        {detail.relatedReports.map((r) => (
+                            <li key={r.id} className="report-item">
+                                <div className="report-header">
+                                    <span className="channel-tag">{r.channel}</span>
+                                    <span className="report-time">
+                                        {new Date(r.createdAt).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'})}
+                                    </span>
+                                </div>
+                                <p className="report-desc">{r.description || 'Sin descripción adicional'}</p>
+                            </li>
+                        ))}
+                    </ul>
+                )}
+            </div>
+        </aside>
     );
 }

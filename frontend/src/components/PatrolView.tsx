@@ -1,4 +1,4 @@
-import {useState, useEffect, useMemo} from 'react';
+import {useState, useEffect, useMemo, useCallback} from 'react';
 import {MapContainer, TileLayer, Marker, CircleMarker, Polyline, Popup, Tooltip} from 'react-leaflet';
 import L from 'leaflet';
 import {
@@ -16,24 +16,21 @@ import {
     CrosshairIcon,
     RouteIcon,
     NavigationIcon,
-    ShieldIcon,
     CheckCircleIcon,
     AlertTriangleIcon,
     ClockIcon,
-    ZapIcon,
     CheckIcon,
     XIcon,
     RefreshIcon
 } from './Icons';
 
-// SVG Icon for the Leaflet Patrol Marker
 const createInMapPatrolIcon = (code: string, status: string) => {
     const isAvail = status === 'DISPONIBLE';
     const isEnCamino = status === 'EN_CAMINO';
     const isEnSitio = status === 'EN_SITIO';
-    const bgColor = isEnCamino ? '#f59e0b' : isEnSitio ? '#3b82f6' : isAvail ? '#10b981' : '#6b7280';
+    const bgColor = isEnCamino ? '#d97706' : isEnSitio ? '#2563eb' : isAvail ? '#059669' : '#64748b';
 
-    const carSvg = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block; vertical-align:middle;"><path d="M14 16H9m10 0h3v-3.15a1 1 0 0 0-.84-.99L16 11l-2.7-3.6a1 1 0 0 0-.8-.4H7.5a1 1 0 0 0-.8.4L4 11l-5.16.86a1 1 0 0 0-.84.99V16h3"/><circle cx="6.5" cy="16.5" r="2.5"/><circle cx="16.5" cy="16.5" r="2.5"/></svg>`;
+    const carSvg = `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M14 16H9m10 0h3v-3.15a1 1 0 0 0-.84-.99L16 11l-2.7-3.6a1 1 0 0 0-.8-.4H7.5a1 1 0 0 0-.8.4L4 11l-5.16.86a1 1 0 0 0-.84.99V16h3"/><circle cx="6.5" cy="16.5" r="2.5"/><circle cx="16.5" cy="16.5" r="2.5"/></svg>`;
 
     return L.divIcon({
         className: 'patrol-gps-marker',
@@ -41,16 +38,16 @@ const createInMapPatrolIcon = (code: string, status: string) => {
             <div style="
                 background: ${bgColor};
                 color: #ffffff;
-                font-family: system-ui, sans-serif;
+                font-family: Inter, system-ui, sans-serif;
                 font-size: 11px;
-                font-weight: 800;
-                padding: 4px 8px;
-                border-radius: 14px;
-                box-shadow: 0 0 16px ${bgColor}cc, 0 3px 8px rgba(0,0,0,0.6);
+                font-weight: 600;
+                padding: 3px 8px;
+                border-radius: 999px;
+                box-shadow: 0 2px 6px rgba(15, 23, 42, 0.28);
                 border: 2px solid #ffffff;
                 display: flex;
                 align-items: center;
-                gap: 5px;
+                gap: 4px;
                 white-space: nowrap;
                 transform: translate(-50%, -50%);
             ">
@@ -58,12 +55,11 @@ const createInMapPatrolIcon = (code: string, status: string) => {
                 <span>${code}</span>
             </div>
         `,
-        iconSize: [64, 26],
-        iconAnchor: [32, 13]
+        iconSize: [60, 24],
+        iconAnchor: [30, 12]
     });
 };
 
-// Calculate haversine distance in meters
 function calculateDistanceMeters(lat1: number, lon1: number, lat2: number, lon2: number): number {
     const R = 6371000;
     const dLat = (lat2 - lat1) * Math.PI / 180;
@@ -82,42 +78,47 @@ export default function PatrolView() {
     const [activeIncident, setActiveIncident] = useState<IncidentSummary | null>(null);
     const [activeDispatch, setActiveDispatch] = useState<DispatchInfo | null>(null);
     const [waypoints, setWaypoints] = useState<RouteWaypoint[]>([]);
-    const [loading, setLoading] = useState(false);
+    const [loading, setLoading] = useState(true);
     const [actionMsg, setActionMsg] = useState<{type: 'info' | 'success' | 'warning'; text: string} | null>(null);
     const [showCloseModal, setShowCloseModal] = useState(false);
-    const [closureNotes, setClosureNotes] = useState('Intervención concluida sin novedad. Zona asegurada.');
+    const [closureNotes, setClosureNotes] = useState('Intervención concluida sin novedad.');
 
-    const loadUnits = () => {
-        setLoading(true);
+    const loadUnits = useCallback(() => {
         fetchUnits()
             .then((list) => {
                 setUnits(list);
-                if (list.length > 0 && !selectedUnitId) {
-                    setSelectedUnitId(list[0].id);
-                }
+                setSelectedUnitId((prev) => prev || (list[0]?.id ?? ''));
             })
             .catch(console.error)
             .finally(() => setLoading(false));
-    };
+    }, []);
 
     useEffect(() => {
-        loadUnits();
-    }, []);
+        const timer = setTimeout(loadUnits, 0);
+        const interval = setInterval(loadUnits, 5000);
+        return () => {
+            clearTimeout(timer);
+            clearInterval(interval);
+        };
+    }, [loadUnits]);
 
     const selectedUnit = useMemo(() => units.find((u) => u.id === selectedUnitId), [units, selectedUnitId]);
 
-    // Buscar si hay incidentes asignados a esta unidad
-    useEffect(() => {
-        if (!selectedUnitId) return;
+    const unitLat = selectedUnit?.latitude ?? null;
+    const unitLon = selectedUnit?.longitude ?? null;
+    const unitCode = selectedUnit?.code ?? '';
 
-        fetchIncidents().then(async (incidents) => {
+    const loadMission = useCallback(async () => {
+        if (!selectedUnitId) return;
+        try {
+            const incidents = await fetchIncidents();
             const assignedIncidents = incidents.filter((i) => i.status === 'ASIGNADO' || i.status === 'EN_ATENCION');
             let foundIncident: IncidentSummary | null = null;
             let foundDispatch: DispatchInfo | null = null;
 
             for (const inc of assignedIncidents) {
                 const disp = await fetchDispatchForIncident(inc.id);
-                if (disp && disp.unitId === selectedUnitId) {
+                if (disp && disp.unitId === selectedUnitId && disp.status !== 'ATENDIDO' && disp.status !== 'RECHAZADO') {
                     foundIncident = inc;
                     foundDispatch = disp;
                     break;
@@ -127,45 +128,58 @@ export default function PatrolView() {
             setActiveIncident(foundIncident);
             setActiveDispatch(foundDispatch);
 
-            // Si hay un incidente asignado y la unidad tiene GPS, calcular ruta táctica A*
-            if (foundIncident && selectedUnit && selectedUnit.latitude && selectedUnit.longitude) {
+            if (foundIncident && unitLat != null && unitLon != null) {
                 try {
                     const route = await calculateOptimalRoute(
-                        selectedUnit.latitude,
-                        selectedUnit.longitude,
+                        unitLat,
+                        unitLon,
                         foundIncident.latitude,
                         foundIncident.longitude
                     );
                     setWaypoints(route.waypoints || []);
-                } catch (e) {
-                    console.warn('Fallback a ruta directa:', e);
+                } catch {
                     setWaypoints([
-                        {latitude: selectedUnit.latitude, longitude: selectedUnit.longitude, name: selectedUnit.code},
+                        {latitude: unitLat, longitude: unitLon, name: unitCode},
                         {latitude: foundIncident.latitude, longitude: foundIncident.longitude, name: foundIncident.category}
                     ]);
                 }
             } else {
                 setWaypoints([]);
             }
-        }).catch(console.error);
-    }, [selectedUnitId, selectedUnit?.latitude, selectedUnit?.longitude]);
+        } catch (err) {
+            console.error(err);
+        }
+    }, [selectedUnitId, unitLat, unitLon, unitCode]);
 
-    // Transición de estado táctico
+    useEffect(() => {
+        const timer = setTimeout(() => {
+            void loadMission();
+        }, 0);
+        const interval = setInterval(() => {
+            void loadMission();
+        }, 5000);
+        return () => {
+            clearTimeout(timer);
+            clearInterval(interval);
+        };
+    }, [loadMission]);
+
     const handleStatusChange = async (newStatus: string) => {
         if (!selectedUnitId) return;
         try {
-            await updateUnitStatus(selectedUnitId, newStatus);
-            if (activeDispatch) {
+            if (activeDispatch && (newStatus === 'EN_CAMINO' || newStatus === 'EN_SITIO' || newStatus === 'RECHAZADO')) {
                 await updateDispatchStatus(activeDispatch.id, newStatus);
+            } else {
+                await updateUnitStatus(selectedUnitId, newStatus);
             }
-            setActionMsg({type: 'success', text: `Estado táctico actualizado a: ${newStatus}`});
+            setActionMsg({type: 'success', text: `Estado actualizado: ${newStatus}`});
             loadUnits();
-        } catch (err: any) {
-            setActionMsg({type: 'warning', text: `Error: ${err.message}`});
+            void loadMission();
+        } catch (err: unknown) {
+            setActionMsg({type: 'warning', text: `Error: ${err instanceof Error ? err.message : String(err)}`});
         }
     };
 
-    // Mover unidad GPS manualmente por el mapa
     const handleMoveGps = async (deltaLat: number, deltaLon: number) => {
         if (!selectedUnit || selectedUnit.latitude == null || selectedUnit.longitude == null) return;
         const newLat = Number((selectedUnit.latitude + deltaLat).toFixed(6));
@@ -174,15 +188,14 @@ export default function PatrolView() {
         try {
             await updateUnitLocation(selectedUnit.id, newLat, newLon);
             loadUnits();
-        } catch (err: any) {
-            setActionMsg({type: 'warning', text: `Error al emitir GPS: ${err.message}`});
+        } catch (err: unknown) {
+            setActionMsg({type: 'warning', text: `Error GPS: ${err instanceof Error ? err.message : String(err)}`});
         }
     };
 
-    // Paso asistido de avance hacia el objetivo (A* step navigation)
     const handleStepTowardsTarget = async () => {
         if (!selectedUnit || selectedUnit.latitude == null || selectedUnit.longitude == null || !activeIncident) return;
-        const stepRatio = 0.35; // 35% closer to target each step
+        const stepRatio = 0.4;
         const deltaLat = (activeIncident.latitude - selectedUnit.latitude) * stepRatio;
         const deltaLon = (activeIncident.longitude - selectedUnit.longitude) * stepRatio;
         const newLat = Number((selectedUnit.latitude + deltaLat).toFixed(6));
@@ -191,41 +204,34 @@ export default function PatrolView() {
         try {
             await updateUnitLocation(selectedUnit.id, newLat, newLon);
             const dist = calculateDistanceMeters(newLat, newLon, activeIncident.latitude, activeIncident.longitude);
-            if (dist < 40) {
-                setActionMsg({type: 'success', text: '¡Arribo a la escena confirmado! Se encuentra a menos de 40 metros del objetivo.'});
-                handleStatusChange('EN_SITIO');
+            if (dist < 40 && activeDispatch && activeDispatch.status !== 'EN_SITIO') {
+                await updateDispatchStatus(activeDispatch.id, 'EN_SITIO');
+                setActionMsg({type: 'success', text: 'Unidad en el lugar del incidente.'});
             } else {
-                setActionMsg({type: 'info', text: `Avanzando hacia la escena. Distancia restante: ${dist} metros.`});
+                setActionMsg({type: 'info', text: `Distancia restante: ${dist} m`});
             }
             loadUnits();
-        } catch (err: any) {
-            setActionMsg({type: 'warning', text: `Error al navegar: ${err.message}`});
+            void loadMission();
+        } catch (err: unknown) {
+            setActionMsg({type: 'warning', text: `Error al actualizar posición: ${err instanceof Error ? err.message : String(err)}`});
         }
     };
 
-    // Cierre formal de la misión
     const handleFinalizeMission = async () => {
         if (!activeDispatch || !selectedUnitId) return;
         try {
             await updateDispatchStatus(activeDispatch.id, 'ATENDIDO', closureNotes);
-            await updateUnitStatus(selectedUnitId, 'DISPONIBLE');
             setShowCloseModal(false);
             setActiveIncident(null);
             setActiveDispatch(null);
             setWaypoints([]);
-            setActionMsg({type: 'success', text: 'Misión concluida exitosamente. Patrulla retornada a estado DISPONIBLE.'});
+            setActionMsg({type: 'success', text: 'Atención finalizada. Unidad disponible.'});
             loadUnits();
-        } catch (err: any) {
-            setActionMsg({type: 'warning', text: `Error al concluir misión: ${err.message}`});
+        } catch (err: unknown) {
+            setActionMsg({type: 'warning', text: `Error al finalizar: ${err instanceof Error ? err.message : String(err)}`});
         }
     };
 
-    // Solicitar refuerzos tácticos
-    const handleRequestBackup = () => {
-        setActionMsg({type: 'warning', text: '¡ALERTA DE REFUERZO EMITIDA! Despachador CECOM notificado. Código Rojo.'});
-    };
-
-    // Distancia y tiempo estimado al objetivo
     const missionDistance = useMemo(() => {
         if (!selectedUnit?.latitude || !selectedUnit?.longitude || !activeIncident) return null;
         return calculateDistanceMeters(
@@ -236,33 +242,32 @@ export default function PatrolView() {
         );
     }, [selectedUnit, activeIncident]);
 
-    const estimatedEtaSeconds = missionDistance ? Math.round((missionDistance / 400) * 60) : null;
+    const estimatedEtaMinutes = missionDistance != null ? Math.max(1, Math.ceil(missionDistance / 500)) : null;
 
     const mapCenter: [number, number] = selectedUnit?.latitude && selectedUnit?.longitude
         ? [selectedUnit.latitude, selectedUnit.longitude]
         : [-6.7714, -79.8409];
 
     return (
-        <div className="patrol-tactical-dashboard">
-            {/* BARRA SUPERIOR DE LA UNIDAD */}
-            <div className="patrol-hud-header">
-                <div className="patrol-id-badge">
-                    <div className="patrol-icon-wrap">
-                        <CarIcon size={22} />
+        <div className="page-container patrol-container">
+            <div className="patrol-header-bar">
+                <div className="patrol-title-group">
+                    <div className="patrol-badge-icon">
+                        <CarIcon size={18} />
                     </div>
                     <div>
-                        <span className="unit-label">TERMINAL DE BORDO TÁCTICA</span>
-                        <h2 className="unit-code-title">Unidad {selectedUnit?.code || 'P-01'}</h2>
+                        <span className="eyebrow-label">Unidad en servicio</span>
+                        <h2>{selectedUnit?.code || '—'}</h2>
                     </div>
                 </div>
 
                 <div className="unit-selector-wrapper">
-                    <label>Cambiar Unidad en Servicio:</label>
                     <select
                         value={selectedUnitId}
                         onChange={(e) => setSelectedUnitId(e.target.value)}
                         disabled={loading}
                         className="unit-select-input"
+                        aria-label="Seleccionar unidad"
                     >
                         {units.map((u) => (
                             <option key={u.id} value={u.id}>
@@ -270,364 +275,269 @@ export default function PatrolView() {
                             </option>
                         ))}
                     </select>
-                    <button className="btn-icon-refresh" onClick={loadUnits} title="Actualizar datos">
+                    <button type="button" className="btn-icon" onClick={loadUnits} title="Actualizar">
                         <RefreshIcon size={14} />
                     </button>
                 </div>
             </div>
 
-            {/* NOTIFICACIÓN TÁCTICA */}
             {actionMsg && (
-                <div className={`patrol-alert-banner alert-${actionMsg.type}`}>
-                    {actionMsg.type === 'warning' ? <AlertTriangleIcon size={16} /> : <CheckCircleIcon size={16} />}
+                <div className={`inline-alert ${actionMsg.type === 'warning' ? 'error' : 'success'}`}>
+                    {actionMsg.type === 'warning' ? <AlertTriangleIcon size={15} /> : <CheckCircleIcon size={15} />}
                     <span>{actionMsg.text}</span>
-                    <button className="alert-close-btn" onClick={() => setActionMsg(null)}>
-                        <XIcon size={14} />
+                    <button type="button" className="alert-close-btn" onClick={() => setActionMsg(null)}>
+                        <XIcon size={13} />
                     </button>
                 </div>
             )}
 
-            {/* CONTENIDO PRINCIPAL: MAPA TÁCTICO + HUD DE MISIÓN ESTILO GTA */}
-            <div className="patrol-tactical-layout">
-                {/* COLUMNA IZQUIERDA: MAPA TÁCTICO EN VIVO */}
-                <div className="patrol-map-column">
-                    <div className="patrol-map-card">
-                        <div className="patrol-map-header">
-                            <div className="map-title-row">
-                                <CrosshairIcon size={16} />
-                                <span>Radar GPS de Navegación Operativa</span>
-                            </div>
-                            <div className="map-status-pill">
-                                <span className={`status-indicator status-${selectedUnit?.status?.toLowerCase() || 'disponible'}`}></span>
-                                {selectedUnit?.status || 'DISPONIBLE'}
-                            </div>
-                        </div>
+            <div className="patrol-layout">
+                <div className="card patrol-map-card">
+                    <div className="patrol-map-header">
+                        <span className="map-title-row">
+                            <CrosshairIcon size={15} />
+                            <span>Posición y ruta</span>
+                        </span>
+                        <span className={`status-badge status-${(selectedUnit?.status || 'disponible').toLowerCase()}`}>
+                            {selectedUnit?.status || 'DISPONIBLE'}
+                        </span>
+                    </div>
 
-                        <div className="patrol-leaflet-wrapper tactical-dark-map">
-                            <MapContainer
-                                center={mapCenter}
-                                zoom={15}
-                                style={{height: '100%', width: '100%', background: '#090d16'}}
-                            >
-                                <TileLayer
-                                    attribution="&copy; OpenStreetMap contributors"
-                                    url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
-                                    maxZoom={19}
-                                />
+                    <div className="patrol-leaflet-wrapper">
+                        <MapContainer
+                            center={mapCenter}
+                            zoom={15}
+                            style={{height: '100%', width: '100%', background: '#f1f5f9'}}
+                        >
+                            <TileLayer
+                                attribution="&copy; OpenStreetMap"
+                                url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
+                                maxZoom={19}
+                            />
 
-                                {/* Marcador de la Unidad Actual */}
-                                {selectedUnit?.latitude && selectedUnit?.longitude && (
-                                    <Marker
-                                        position={[selectedUnit.latitude, selectedUnit.longitude]}
-                                        icon={createInMapPatrolIcon(selectedUnit.code, selectedUnit.status)}
-                                    >
-                                        <Popup>
-                                            <strong>{selectedUnit.code}</strong><br />
-                                            Estado: {selectedUnit.status}<br />
-                                            GPS: {selectedUnit.latitude.toFixed(5)}, {selectedUnit.longitude.toFixed(5)}
-                                        </Popup>
-                                    </Marker>
-                                )}
-
-                                {/* Marcador del Incidente Asignado */}
-                                {activeIncident && (
-                                    <CircleMarker
-                                        center={[activeIncident.latitude, activeIncident.longitude]}
-                                        radius={14}
-                                        pathOptions={{
-                                            color: '#ef4444',
-                                            fillColor: '#dc2626',
-                                            fillOpacity: 0.9,
-                                            weight: 3
-                                        }}
-                                    >
-                                        <Tooltip direction="top" permanent>
-                                            <span style={{fontWeight: 700, fontSize: '11px', color: '#b91c1c'}}>
-                                                OBJETIVO: {activeIncident.category}
-                                            </span>
-                                        </Tooltip>
-                                    </CircleMarker>
-                                )}
-
-                                {/* Línea de Ruta Táctica A* */}
-                                {waypoints.length > 1 && (
-                                    <Polyline
-                                        positions={waypoints.map((w) => [w.latitude, w.longitude])}
-                                        pathOptions={{
-                                            color: '#06b6d4',
-                                            weight: 5,
-                                            dashArray: '6, 8',
-                                            lineCap: 'round',
-                                            opacity: 0.95
-                                        }}
-                                    />
-                                )}
-                            </MapContainer>
-                        </div>
-
-                        {/* CONTROLES DE DESPLAZAMIENTO GPS Y TELEMETRÍA */}
-                        <div className="patrol-gps-controls">
-                            <div className="dpad-box">
-                                <span className="dpad-title">Simulador de Movimiento GPS</span>
-                                <div className="dpad-grid">
-                                    <button className="dpad-btn up" onClick={() => handleMoveGps(0.001, 0)} title="Avanzar Norte">
-                                        ▲ N
-                                    </button>
-                                    <div className="dpad-mid-row">
-                                        <button className="dpad-btn left" onClick={() => handleMoveGps(0, -0.001)} title="Avanzar Oeste">
-                                            ◄ O
-                                        </button>
-                                        <div className="dpad-center-dot"></div>
-                                        <button className="dpad-btn right" onClick={() => handleMoveGps(0, 0.001)} title="Avanzar Este">
-                                            E ►
-                                        </button>
-                                    </div>
-                                    <button className="dpad-btn down" onClick={() => handleMoveGps(-0.001, 0)} title="Avanzar Sur">
-                                        ▼ S
-                                    </button>
-                                </div>
-                            </div>
+                            {selectedUnit?.latitude && selectedUnit?.longitude && (
+                                <Marker
+                                    position={[selectedUnit.latitude, selectedUnit.longitude]}
+                                    icon={createInMapPatrolIcon(selectedUnit.code, selectedUnit.status)}
+                                >
+                                    <Popup>
+                                        <strong>{selectedUnit.code}</strong> · {selectedUnit.status}
+                                    </Popup>
+                                </Marker>
+                            )}
 
                             {activeIncident && (
-                                <div className="patrol-auto-step-box">
-                                    <span className="auto-step-title">Navegación Asistida hacia el Incidente</span>
-                                    <p className="auto-step-desc">
-                                        Avanza la unidad siguiendo la trayectoria más rápida calculada por el algoritmo de ruteo:
-                                    </p>
-                                    <button className="btn-auto-step" onClick={handleStepTowardsTarget}>
-                                        <NavigationIcon size={16} />
-                                        <span>Avanzar 150m hacia el Objetivo</span>
-                                    </button>
-                                </div>
+                                <CircleMarker
+                                    center={[activeIncident.latitude, activeIncident.longitude]}
+                                    radius={11}
+                                    pathOptions={{
+                                        color: '#ffffff',
+                                        fillColor: '#dc2626',
+                                        fillOpacity: 0.9,
+                                        weight: 2.5
+                                    }}
+                                >
+                                    <Tooltip direction="top" permanent>
+                                        <span style={{fontWeight: 600, fontSize: '11px'}}>
+                                            {activeIncident.category}
+                                        </span>
+                                    </Tooltip>
+                                </CircleMarker>
                             )}
+
+                            {waypoints.length > 1 && (
+                                <Polyline
+                                    positions={waypoints.map((w) => [w.latitude, w.longitude])}
+                                    pathOptions={{
+                                        color: '#2563eb',
+                                        weight: 4,
+                                        dashArray: '8, 6',
+                                        opacity: 0.9
+                                    }}
+                                />
+                            )}
+                        </MapContainer>
+                    </div>
+
+                    <div className="patrol-gps-bar">
+                        <div className="dpad-compact">
+                            <span className="dpad-label">Desplazamiento GPS</span>
+                            <div className="dpad-buttons">
+                                <button type="button" className="dpad-btn" onClick={() => handleMoveGps(0.001, 0)} title="Norte">N</button>
+                                <button type="button" className="dpad-btn" onClick={() => handleMoveGps(-0.001, 0)} title="Sur">S</button>
+                                <button type="button" className="dpad-btn" onClick={() => handleMoveGps(0, -0.001)} title="Oeste">O</button>
+                                <button type="button" className="dpad-btn" onClick={() => handleMoveGps(0, 0.001)} title="Este">E</button>
+                            </div>
                         </div>
+
+                        {activeIncident && (
+                            <button type="button" className="btn-step-target" onClick={handleStepTowardsTarget}>
+                                <NavigationIcon size={14} />
+                                <span>Avanzar hacia incidente</span>
+                            </button>
+                        )}
                     </div>
                 </div>
 
-                {/* COLUMNA DERECHA: HUD DE MISIÓN TIPO GTA Y ESTADOS */}
-                <div className="patrol-hud-column">
-                    {/* TARJETA DE MISIÓN ESTILO GTA */}
+                <div className="patrol-side-column">
                     {activeIncident ? (
-                        <div className="gta-mission-card">
-                            <div className="mission-banner-active">
-                                <div className="mission-pulse-dot"></div>
-                                <span className="mission-badge-text">MISIÓN DE INTERVENCIÓN ACTIVA</span>
+                        <section className="card mission-card">
+                            <div className="mission-head">
+                                <span className="mission-pill">Asignación activa</span>
+                                <span className={`status-badge status-${(activeDispatch?.status || 'asignado').toLowerCase()}`}>
+                                    {activeDispatch?.status || 'ASIGNADO'}
+                                </span>
                             </div>
 
-                            <div className="mission-body">
-                                <div className="mission-category-badge">{activeIncident.category}</div>
-                                <h3 className="mission-title">Código Rojo: Respuesta Operativa</h3>
+                            <h3 className="mission-category">{activeIncident.category.replace(/_/g, ' ')}</h3>
 
-                                <div className="mission-metrics-row">
-                                    <div className="mission-metric-item">
-                                        <ClockIcon size={14} />
-                                        <div className="metric-info">
-                                            <span className="metric-label">Tiempo Estimado (ETA)</span>
-                                            <span className="metric-value">
-                                                {estimatedEtaSeconds ? `${Math.ceil(estimatedEtaSeconds / 60)} min` : 'Calculando...'}
-                                            </span>
-                                        </div>
-                                    </div>
-                                    <div className="mission-metric-item">
-                                        <RouteIcon size={14} />
-                                        <div className="metric-info">
-                                            <span className="metric-label">Distancia al Suceso</span>
-                                            <span className="metric-value">
-                                                {missionDistance != null ? `${missionDistance} m` : 'Calculando...'}
-                                            </span>
-                                        </div>
-                                    </div>
+                            <div className="detail-metrics">
+                                <div className="metric-box">
+                                    <span className="metric-label">
+                                        <ClockIcon size={12} /> ETA
+                                    </span>
+                                    <span className="metric-value">
+                                        {estimatedEtaMinutes != null ? `${estimatedEtaMinutes} min` : '—'}
+                                    </span>
                                 </div>
-
-                                <div className="mission-instruction-box">
-                                    <div className="instruction-header">
-                                        <NavigationIcon size={14} />
-                                        <span>Directiva de Despacho CECOM Chiclayo</span>
-                                    </div>
-                                    <p className="instruction-text">
-                                        Desplácese con sirena reglamentaria hacia el cuadrante. Establezca contacto visual, asegure el perímetro comercial y reporte situación a la central.
-                                    </p>
-                                    <div className="mission-coords">
-                                        Coordenadas del Suceso: <strong>{activeIncident.latitude.toFixed(5)}, {activeIncident.longitude.toFixed(5)}</strong>
-                                    </div>
-                                </div>
-
-                                {/* BOTONES DE ACCIÓN SECUENCIAL DE LA MISIÓN */}
-                                <div className="mission-action-stack">
-                                    {selectedUnit?.status === 'ASIGNADO' && (
-                                        <button
-                                            className="btn-gta btn-proceed"
-                                            onClick={() => handleStatusChange('EN_CAMINO')}
-                                        >
-                                            <CheckIcon size={18} />
-                                            <span>Aceptar y Proceder (En Camino)</span>
-                                        </button>
-                                    )}
-
-                                    {selectedUnit?.status === 'EN_CAMINO' && (
-                                        <button
-                                            className="btn-gta btn-arrived"
-                                            onClick={() => handleStatusChange('EN_SITIO')}
-                                        >
-                                            <CrosshairIcon size={18} />
-                                            <span>Arribo a la Escena (En Sitio)</span>
-                                        </button>
-                                    )}
-
-                                    <div className="secondary-action-row">
-                                        <button
-                                            className="btn-gta-secondary btn-backup"
-                                            onClick={handleRequestBackup}
-                                        >
-                                            <ShieldIcon size={16} />
-                                            <span>Pedir Refuerzos</span>
-                                        </button>
-
-                                        <button
-                                            className="btn-gta-secondary btn-close-mission"
-                                            onClick={() => setShowCloseModal(true)}
-                                        >
-                                            <CheckCircleIcon size={16} />
-                                            <span>Finalizar Misión</span>
-                                        </button>
-                                    </div>
+                                <div className="metric-box">
+                                    <span className="metric-label">
+                                        <RouteIcon size={12} /> Distancia
+                                    </span>
+                                    <span className="metric-value">
+                                        {missionDistance != null ? `${missionDistance} m` : '—'}
+                                    </span>
                                 </div>
                             </div>
-                        </div>
+
+                            <div className="detail-meta">
+                                <div className="meta-row">
+                                    <span>Destino</span>
+                                    <code>{activeIncident.latitude.toFixed(5)}, {activeIncident.longitude.toFixed(5)}</code>
+                                </div>
+                                {activeIncident.trustScore != null && (
+                                    <div className="meta-row">
+                                        <span>TrustScore</span>
+                                        <strong>{activeIncident.trustScore}%</strong>
+                                    </div>
+                                )}
+                            </div>
+
+                            <div className="mission-actions">
+                                {activeDispatch?.status === 'ASIGNADO' && (
+                                    <button
+                                        type="button"
+                                        className="btn-primary-full"
+                                        onClick={() => handleStatusChange('EN_CAMINO')}
+                                    >
+                                        <CheckIcon size={15} />
+                                        <span>Confirmar salida (En camino)</span>
+                                    </button>
+                                )}
+
+                                {(activeDispatch?.status === 'EN_CAMINO' || activeDispatch?.status === 'ASIGNADO') && (
+                                    <button
+                                        type="button"
+                                        className="btn-amber-full"
+                                        onClick={() => handleStatusChange('EN_SITIO')}
+                                    >
+                                        <CrosshairIcon size={15} />
+                                        <span>Llegué al lugar (En sitio)</span>
+                                    </button>
+                                )}
+
+                                <button
+                                    type="button"
+                                    className="btn-green-full"
+                                    onClick={() => setShowCloseModal(true)}
+                                >
+                                    <CheckCircleIcon size={15} />
+                                    <span>Finalizar atención</span>
+                                </button>
+                            </div>
+                        </section>
                     ) : (
-                        <div className="patrol-standby-card">
-                            <div className="standby-header">
-                                <div className="standby-beacon"></div>
-                                <span>PATRULLAJE PREVENTIVO ACTIVO</span>
+                        <section className="card">
+                            <div className="card-head">
+                                <h3>Sin asignación pendiente</h3>
+                                <p className="card-desc">La unidad {selectedUnit?.code || ''} está lista para recibir despachos.</p>
                             </div>
 
-                            <div className="standby-body">
-                                <h3>Unidad en Guardia Operativa</h3>
-                                <p>
-                                    La unidad <strong>{selectedUnit?.code || 'P-01'}</strong> está patrullando en su cuadrante correspondiente.
-                                    No se reportan incidentes críticos asignados en este momento.
-                                </p>
-
-                                <div className="standby-status-box">
-                                    <div className="status-row">
-                                        <span>Estado Radioperativo:</span>
-                                        <strong className="status-text-green">{selectedUnit?.status || 'DISPONIBLE'}</strong>
-                                    </div>
-                                    <div className="status-row">
-                                        <span>Sector / Cuadrante:</span>
-                                        <strong>Sector 2 — Chiclayo Centro</strong>
-                                    </div>
-                                    <div className="status-row">
-                                        <span>Última Ubicación GPS:</span>
-                                        <strong>
-                                            {selectedUnit?.latitude?.toFixed(4)}, {selectedUnit?.longitude?.toFixed(4)}
-                                        </strong>
-                                    </div>
+                            <div className="detail-meta">
+                                <div className="meta-row">
+                                    <span>Estado actual</span>
+                                    <strong>{selectedUnit?.status || 'DISPONIBLE'}</strong>
                                 </div>
-
-                                <div className="manual-status-controls">
-                                    <label>Ajustar Disponibilidad:</label>
-                                    <div className="status-btn-group">
-                                        <button
-                                            className={`status-btn ${selectedUnit?.status === 'DISPONIBLE' ? 'active' : ''}`}
-                                            onClick={() => handleStatusChange('DISPONIBLE')}
-                                        >
-                                            Disponible
-                                        </button>
-                                        <button
-                                            className={`status-btn ${selectedUnit?.status === 'EN_CAMINO' ? 'active' : ''}`}
-                                            onClick={() => handleStatusChange('EN_CAMINO')}
-                                        >
-                                            En Patrulla
-                                        </button>
-                                        <button
-                                            className={`status-btn ${selectedUnit?.status === 'FUERA_SERVICIO' ? 'active' : ''}`}
-                                            onClick={() => handleStatusChange('FUERA_SERVICIO')}
-                                        >
-                                            Base / Recarga
-                                        </button>
-                                    </div>
+                                <div className="meta-row">
+                                    <span>Posición GPS</span>
+                                    <code>
+                                        {selectedUnit?.latitude != null
+                                            ? `${selectedUnit.latitude.toFixed(4)}, ${selectedUnit.longitude?.toFixed(4)}`
+                                            : 'Sin fijar'}
+                                    </code>
                                 </div>
                             </div>
-                        </div>
+
+                            <div className="status-control-group">
+                                <label>Disponibilidad</label>
+                                <div className="status-btn-row">
+                                    <button
+                                        type="button"
+                                        className={`pill-btn ${selectedUnit?.status === 'DISPONIBLE' ? 'active' : ''}`}
+                                        onClick={() => handleStatusChange('DISPONIBLE')}
+                                    >
+                                        Disponible
+                                    </button>
+                                    <button
+                                        type="button"
+                                        className={`pill-btn ${selectedUnit?.status === 'EN_PATRULLAJE' ? 'active' : ''}`}
+                                        onClick={() => handleStatusChange('EN_PATRULLAJE')}
+                                    >
+                                        En patrullaje
+                                    </button>
+                                    <button
+                                        type="button"
+                                        className={`pill-btn ${selectedUnit?.status === 'FUERA_SERVICIO' ? 'active' : ''}`}
+                                        onClick={() => handleStatusChange('FUERA_SERVICIO')}
+                                    >
+                                        Fuera de servicio
+                                    </button>
+                                </div>
+                            </div>
+                        </section>
                     )}
-
-                    {/* TELEMETRÍA DEL VEHÍCULO DE PATRULLA */}
-                    <div className="patrol-telemetry-panel">
-                        <div className="telemetry-header">
-                            <ZapIcon size={15} />
-                            <span>Diagnóstico y Bordo de Unidad</span>
-                        </div>
-                        <div className="telemetry-grid">
-                            <div className="telemetry-gauge">
-                                <span className="gauge-label">Batería Radio</span>
-                                <span className="gauge-val">94%</span>
-                                <div className="gauge-bar"><div className="gauge-fill" style={{width: '94%'}}></div></div>
-                            </div>
-                            <div className="telemetry-gauge">
-                                <span className="gauge-label">Combustible</span>
-                                <span className="gauge-val">78%</span>
-                                <div className="gauge-bar"><div className="gauge-fill" style={{width: '78%'}}></div></div>
-                            </div>
-                            <div className="telemetry-gauge">
-                                <span className="gauge-label">Señal GPS</span>
-                                <span className="gauge-val text-green">Excelente</span>
-                                <div className="gauge-bar"><div className="gauge-fill" style={{width: '100%', background: '#10b981'}}></div></div>
-                            </div>
-                            <div className="telemetry-gauge">
-                                <span className="gauge-label">Canal CECOM</span>
-                                <span className="gauge-val">CH-04</span>
-                                <div className="gauge-bar"><div className="gauge-fill" style={{width: '100%', background: '#3b82f6'}}></div></div>
-                            </div>
-                        </div>
-                    </div>
                 </div>
             </div>
 
-            {/* MODAL PARA FINALIZAR Y CERRAR CASO */}
             {showCloseModal && (
                 <div className="modal-backdrop">
                     <div className="modal-window">
                         <div className="modal-header">
-                            <div className="modal-title-row">
-                                <CheckCircleIcon size={18} />
-                                <h3>Informe de Cierre de Intervención</h3>
-                            </div>
-                            <button className="modal-close-x" onClick={() => setShowCloseModal(false)}>
+                            <h3>Cerrar intervención</h3>
+                            <button type="button" className="modal-close-x" onClick={() => setShowCloseModal(false)}>
                                 <XIcon size={16} />
                             </button>
                         </div>
 
                         <div className="modal-body">
-                            <p className="modal-subtitle">
-                                Registre el parte de servicio para concluir el incidente <strong>{activeIncident?.category}</strong> y liberar la unidad <strong>{selectedUnit?.code}</strong>.
-                            </p>
-
                             <div className="form-group">
-                                <label>Observaciones de la Intervención Operativa:</label>
+                                <label>Observaciones de cierre</label>
                                 <textarea
                                     className="form-textarea"
                                     rows={3}
                                     value={closureNotes}
                                     onChange={(e) => setClosureNotes(e.target.value)}
-                                    placeholder="Detalles de la atención brindada por el serenazgo..."
                                 />
-                            </div>
-
-                            <div className="modal-info-box">
-                                <div><strong>Unidad Responsable:</strong> {selectedUnit?.code}</div>
-                                <div><strong>Resultado:</strong> Situación Controlada / Caso Atendido</div>
-                                <div><strong>Próximo Estado de Unidad:</strong> DISPONIBLE</div>
                             </div>
                         </div>
 
                         <div className="modal-actions">
-                            <button className="btn-cancel" onClick={() => setShowCloseModal(false)}>
+                            <button type="button" className="btn-cancel" onClick={() => setShowCloseModal(false)}>
                                 Cancelar
                             </button>
-                            <button className="btn-confirm-save" onClick={handleFinalizeMission}>
-                                <CheckIcon size={16} />
-                                Concluir Misión y Reportar
+                            <button type="button" className="btn-confirm-save" onClick={handleFinalizeMission}>
+                                <CheckIcon size={15} />
+                                <span>Registrar cierre</span>
                             </button>
                         </div>
                     </div>

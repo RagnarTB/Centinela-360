@@ -1,5 +1,6 @@
+import {useState, useMemo} from 'react';
 import type {IncidentSummary} from '../types';
-import {ActivityIcon, ClockIcon} from './Icons';
+import {ClockIcon} from './Icons';
 
 interface Props {
     incidents: IncidentSummary[];
@@ -7,53 +8,90 @@ interface Props {
     onSelect: (id: string) => void;
 }
 
+type FilterMode = 'TODOS' | 'ACTIVOS' | 'CERRADOS';
+
 function timeAgo(dateStr: string): string {
     const diffMs = Date.now() - new Date(dateStr).getTime();
     const mins = Math.floor(diffMs / 60000);
-    if (mins < 1) return 'hace instantes';
+    if (mins < 1) return 'ahora';
     if (mins < 60) return `hace ${mins} min`;
     const hours = Math.floor(mins / 60);
-    return `hace ${hours} h`;
+    if (hours < 24) return `hace ${hours} h`;
+    return `hace ${Math.floor(hours / 24)} d`;
 }
 
-const statusColor: Record<string, string> = {
-    ABIERTO: '#ef4444',
-    CONFIRMADO: '#f97316',
-    ASIGNADO: '#f59e0b',
-    EN_ATENCION: '#3b82f6',
-    ATENDIDO: '#10b981',
-    DESCARTADO: '#6b7280',
+const STATUS_LABELS: Record<string, string> = {
+    ABIERTO: 'Abierto',
+    CONFIRMADO: 'Confirmado',
+    ASIGNADO: 'Asignado',
+    EN_ATENCION: 'En atención',
+    ATENDIDO: 'Atendido',
+    DESCARTADO: 'Descartado'
 };
 
 export default function IncidentList({incidents, selectedId, onSelect}: Props) {
+    const [filter, setFilter] = useState<FilterMode>('TODOS');
+
+    const filtered = useMemo(() => {
+        if (filter === 'ACTIVOS') {
+            return incidents.filter((i) => i.status !== 'ATENDIDO' && i.status !== 'DESCARTADO');
+        }
+        if (filter === 'CERRADOS') {
+            return incidents.filter((i) => i.status === 'ATENDIDO' || i.status === 'DESCARTADO');
+        }
+        return incidents;
+    }, [incidents, filter]);
+
     return (
-        <div className="incident-list">
-            <div className="incident-list-header">
-                <ActivityIcon size={16} />
-                <h2>Incidentes en Curso ({incidents.length})</h2>
+        <aside className="incident-list">
+            <div className="panel-section-header">
+                <h2>Incidentes</h2>
+                <span className="count-badge">{filtered.length}</span>
             </div>
-            {incidents.length === 0 && <p className="empty">Sin incidentes activos en el cuadrante</p>}
-            {incidents.map((inc) => (
-                <div
-                    key={inc.id}
-                    className={`incident-card ${selectedId === inc.id ? 'selected' : ''}`}
-                    onClick={() => onSelect(inc.id)}
-                >
-                    <div className="incident-card-header">
-                        <span className="badge" style={{backgroundColor: statusColor[inc.status] ?? '#64748b'}}>
-                            {inc.status}
-                        </span>
-                        <span className="time" style={{display: 'flex', alignItems: 'center', gap: '3px'}}>
-                            <ClockIcon size={11} />
-                            {timeAgo(inc.createdAt)}
-                        </span>
-                    </div>
-                    <div className="incident-category">{inc.category}</div>
-                    <div className="incident-trust">
-                        Confiabilidad: <strong>{inc.trustScore != null ? `${inc.trustScore}%` : 'N/D'}</strong>
-                    </div>
+
+            <div className="filter-pills">
+                {(['TODOS', 'ACTIVOS', 'CERRADOS'] as FilterMode[]).map((mode) => (
+                    <button
+                        key={mode}
+                        className={`filter-pill ${filter === mode ? 'active' : ''}`}
+                        onClick={() => setFilter(mode)}
+                    >
+                        {mode === 'TODOS' ? 'Todos' : mode === 'ACTIVOS' ? 'Activos' : 'Cerrados'}
+                    </button>
+                ))}
+            </div>
+
+            {filtered.length === 0 ? (
+                <p className="empty-state">No hay incidentes en esta vista.</p>
+            ) : (
+                <div className="incident-cards-stack">
+                    {filtered.map((inc) => (
+                        <button
+                            key={inc.id}
+                            type="button"
+                            className={`incident-card ${selectedId === inc.id ? 'selected' : ''}`}
+                            onClick={() => onSelect(inc.id)}
+                        >
+                            <div className="incident-card-header">
+                                <span className={`status-badge status-${inc.status.toLowerCase()}`}>
+                                    {STATUS_LABELS[inc.status] ?? inc.status}
+                                </span>
+                                <span className="time-meta">
+                                    <ClockIcon size={11} />
+                                    {timeAgo(inc.createdAt)}
+                                </span>
+                            </div>
+                            <div className="incident-category">{inc.category.replace(/_/g, ' ')}</div>
+                            <div className="incident-card-footer">
+                                <span className="trust-label">Confianza</span>
+                                <span className="trust-value">
+                                    {inc.trustScore != null ? `${inc.trustScore}%` : '—'}
+                                </span>
+                            </div>
+                        </button>
+                    ))}
                 </div>
-            ))}
-        </div>
+            )}
+        </aside>
     );
 }
