@@ -6,6 +6,7 @@ import com.centinela360.controller.dto.ReportResponse;
 import com.centinela360.domain.Report;
 import com.centinela360.kafka.producer.ReportEventProducer;
 import com.centinela360.repository.ReportRepository;
+import com.centinela360.repository.UserRepository;
 import lombok.RequiredArgsConstructor;
 import org.locationtech.jts.geom.Point;
 import org.springframework.http.HttpStatus;
@@ -21,7 +22,10 @@ import java.util.UUID;
 @RequiredArgsConstructor
 public class ReportService {
 
+    private static final UUID DEFAULT_CITIZEN_ID = UUID.fromString("e2c440a8-6d2c-4157-a10c-500876af520a");
+
     private final ReportRepository reportRepository;
+    private final UserRepository userRepository;
     private final ReportEventProducer reportEventProducer;
 
     public Mono<ReportResponse> createReport(CreateReportRequest request) {
@@ -30,23 +34,24 @@ public class ReportService {
                 request.location().latitude()
         );
 
-        UUID userId = request.userId() != null
-                ? request.userId()
-                : UUID.fromString("e2c440a8-6d2c-4157-a10c-500876af520a");
+        UUID candidateUserId = request.userId() != null ? request.userId() : DEFAULT_CITIZEN_ID;
 
-        Report report = Report.builder()
-                .userId(userId)
-                .channel(request.channel())
-                .category(request.category())
-                .description(request.description())
-                .status("RECIBIDO")
-                .location(point)
-                .createdAt(OffsetDateTime.now())
-                .build();
+        return userRepository.existsById(candidateUserId)
+                .flatMap(exists -> {
+                    Report report = Report.builder()
+                            .userId(exists ? candidateUserId : null)
+                            .channel(request.channel())
+                            .category(request.category())
+                            .description(request.description())
+                            .status("RECIBIDO")
+                            .location(point)
+                            .createdAt(OffsetDateTime.now())
+                            .build();
 
-        return reportRepository.save(report)
-                .map(this::toResponse)
-                .doOnNext(reportEventProducer::publishReportCreated);
+                    return reportRepository.save(report)
+                            .map(this::toResponse)
+                            .doOnNext(reportEventProducer::publishReportCreated);
+                });
     }
 
     private ReportResponse toResponse(Report r) {
